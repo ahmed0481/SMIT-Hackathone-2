@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MaintainIQ — Live Preview</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html,body,#root{height:100%}
+  body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f8fafc}
+  .skeleton{animation:pulse 1.5s cubic-bezier(.4,0,.6,1) infinite;background:#e2e8f0;border-radius:.375rem}
+  @keyframes pulse{50%{opacity:.5}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useCallback, createContext, useContext } = React;
+
+/* ============ HELPERS ============ */
+const uid = () => Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+const nowTS = () => new Date().toISOString();
+const todayISO = () => new Date().toISOString().slice(0,10);
+const fmtDate = iso => !iso?'—':new Date(iso).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
+const fmtDateTime = iso => !iso?'—':new Date(iso).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const publicUrlFor = code => `${location.origin}${location.pathname}#/public/${encodeURIComponent(code)}`;
+const qrImageUrl = (d,s=200) => `https://api.qrserver.com/v1/create-qr-code/?size=${s}x${s}&data=${encodeURIComponent(d)}`;
+
+const ASSET_STATUSES=['Operational','Issue Reported','Under Inspection','Under Maintenance','Out of Service','Retired'];
+const ISSUE_STATUSES=['Reported','Assigned','Inspection Started','Maintenance In Progress','Waiting for Parts','Resolved','Closed','Reopened'];
+const PRIORITIES=['Low','Medium','High','Critical'];
+const CATEGORIES=['Electrical','Mechanical','HVAC','Plumbing','IT/Electronics','Medical Equipment','Structural','Safety','General'];
+
+const assetStatusColor=s=>({'Operational':'bg-emerald-100 text-emerald-800 border border-emerald-200','Issue Reported':'bg-amber-100 text-amber-800 border border-amber-200','Under Inspection':'bg-sky-100 text-sky-800 border border-sky-200','Under Maintenance':'bg-indigo-100 text-indigo-800 border border-indigo-200','Out of Service':'bg-rose-100 text-rose-800 border border-rose-200','Retired':'bg-slate-200 text-slate-700 border border-slate-300'}[s]||'bg-slate-100');
+const issueStatusColor=s=>({'Reported':'bg-amber-100 text-amber-800 border border-amber-200','Assigned':'bg-blue-100 text-blue-800 border border-blue-200','Inspection Started':'bg-sky-100 text-sky-800 border border-sky-200','Maintenance In Progress':'bg-indigo-100 text-indigo-800 border border-indigo-200','Waiting for Parts':'bg-purple-100 text-purple-800 border border-purple-200','Resolved':'bg-emerald-100 text-emerald-800 border border-emerald-200','Closed':'bg-slate-200 text-slate-700 border border-slate-300','Reopened':'bg-rose-100 text-rose-800 border border-rose-200'}[s]||'bg-slate-100');
+const priorityColor=p=>({'Low':'bg-slate-100 text-slate-700 border border-slate-200','Medium':'bg-yellow-100 text-yellow-800 border border-yellow-200','High':'bg-orange-100 text-orange-800 border border-orange-200','Critical':'bg-rose-600 text-white border border-rose-700 animate-pulse'}[p]||'bg-slate-100');
+
+const HAZARD_KW=['fire','smoke','spark','shock','electrocut','wiring','exposed wire','burning','gas leak','explod','flood','chemical','burn'];
+const detectHazard = t => HAZARD_KW.some(k=>(t||'').toLowerCase().includes(k));
+
+function runAITriage(text){
+  return new Promise((resolve,reject)=>{
+    setTimeout(()=>{
+      if(Math.random()<0.05) return reject(new Error('AI unavailable'));
+      const lc=(text||'').toLowerCase();
+      const hazard=detectHazard(lc);
+      let cat='General';
+      if(/ac|cool|hvac|heater|thermostat/.test(lc)) cat='HVAC';
+      else if(/leak|pipe|water|drip|drain/.test(lc)) cat='Plumbing';
+      else if(/wire|electric|power|voltage|shock|spark|fire/.test(lc)) cat='Electrical';
+      else if(/computer|screen|monitor|network|projector|display/.test(lc)) cat='IT/Electronics';
+      else if(/ventilator|medical|oxygen|pump|infusion/.test(lc)) cat='Medical Equipment';
+      else if(/noise|vibrat|belt|motor|gear|bearing/.test(lc)) cat='Mechanical';
+      let prio='Medium';
+      if(hazard||/critical|urgent|emergency|patient|dangerous/.test(lc)) prio='Critical';
+      else if(/broken|not working|failed|dead|stopped/.test(lc)) prio='High';
+      else if(/slow|weak|minor|slight/.test(lc)) prio='Low';
+      const title=((text||'').split(/[.!?\n]/)[0].trim()||'Reported issue').slice(0,70);
+      const causesMap={'HVAC':['Clogged air filter or drain line','Low refrigerant','Faulty compressor or fan motor'],'Plumbing':['Worn seal or gasket','Blocked drain','Pipe joint leakage'],'Electrical':['Loose connection','Overloaded circuit','Faulty component or breaker'],'IT/Electronics':['Cable/connector fault','Firmware/driver issue','Overheating/dust buildup'],'Medical Equipment':['Sensor calibration drift','Battery/power module fault','Filter or tubing blockage'],'Mechanical':['Worn bearing or belt','Loose mounting','Insufficient lubrication'],'General':['Wear and tear','Improper use','Environmental factor']};
+      const causes=causesMap[cat]||causesMap.General;
+      const checks=hazard?['⚠️ SAFETY: Turn off power at the main breaker before approaching the asset.','Evacuate the immediate area and secure it from other users.','DO NOT attempt DIY repair. Hire a qualified licensed professional immediately.','Notify facilities/safety officer and log the incident.']:['Visually inspect the asset for damage or leaks.','Confirm the asset is receiving power and indicators are normal.',cat==='HVAC'?'Check air filter cleanliness and drain pan.':cat==='Plumbing'?'Place a container under the leak and shut supply valve.':cat==='IT/Electronics'?'Reseat cables and try a safe restart.':'Test basic functions with a load.','Record model/serial and photograph the fault before intervention.'];
+      resolve({title,category:cat,priority:prio,causes,checks,hazard});
+    },1400+Math.random()*800);
+  });
+}
+
+/* ============ SEED ============ */
+const daysFromNow = n => { const d=new Date(); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
+function buildSeed(){
+  const assets=[
+    {id:uid(),code:'AST-PRJ-001',name:'Classroom Projector 01',category:'IT/Electronics',location:'Main Building — Room 201',currentCondition:'Good',status:'Operational',lastServiceDate:daysFromNow(-45),nextServiceDate:daysFromNow(45)},
+    {id:uid(),code:'AST-AC-003',name:'Lab AC 03',category:'HVAC',location:'Science Block — Chemistry Lab',currentCondition:'Fair',status:'Issue Reported',lastServiceDate:daysFromNow(-90),nextServiceDate:daysFromNow(10)},
+    {id:uid(),code:'AST-VNT-002',name:'Hospital Ventilator 02',category:'Medical Equipment',location:'ICU — Bed 4',currentCondition:'Excellent',status:'Operational',lastServiceDate:daysFromNow(-15),nextServiceDate:daysFromNow(75)},
+    {id:uid(),code:'AST-GEN-004',name:'Backup Generator 01',category:'Electrical',location:'Utility Yard — North Side',currentCondition:'Good',status:'Under Maintenance',lastServiceDate:daysFromNow(-120),nextServiceDate:daysFromNow(30)},
+    {id:uid(),code:'AST-ELV-005',name:'Service Elevator A',category:'Mechanical',location:'Admin Tower — Ground Floor',currentCondition:'Fair',status:'Operational',lastServiceDate:daysFromNow(-30),nextServiceDate:daysFromNow(60)},
+    {id:uid(),code:'AST-PMP-006',name:'Water Pump 02',category:'Plumbing',location:'Basement — Pump Room',currentCondition:'Poor',status:'Out of Service',lastServiceDate:daysFromNow(-200),nextServiceDate:daysFromNow(-5)},
+  ];
+  const technicians=[{id:uid(),name:'Ayesha Khan',specialty:'HVAC & Plumbing'},{id:uid(),name:'Daniel Reyes',specialty:'Electrical & Generators'},{id:uid(),name:'Priya Menon',specialty:'Medical Equipment'},{id:uid(),name:'Marcus Feng',specialty:'IT & Electronics'}];
+  const issues=[
+    {id:uid(),issueNumber:'ISS-1001',assetId:assets[1].id,title:'AC leaking water and weak cooling',description:'The AC is leaking water on the floor, making a rattling noise, and cooling is very weak.',priority:'High',category:'HVAC',reporterName:'Lab Assistant',reporterContact:'lab@example.org',status:'Assigned',aiSuggested:true,userEdited:false,maintenanceNotes:'',partsReplaced:'',cost:0,resolutionDate:null,assignedTechnicianId:technicians[0].id,createdAt:nowTS()},
+    {id:uid(),issueNumber:'ISS-1002',assetId:assets[5].id,title:'Water pump not starting',description:'Pump does not start when switched on. Circuit breaker trips intermittently.',priority:'Critical',category:'Electrical',reporterName:'Facilities Officer',reporterContact:'facilities@example.org',status:'Maintenance In Progress',aiSuggested:true,userEdited:true,maintenanceNotes:'Inspected control panel. Contactor coil burned out. Ordering replacement.',partsReplaced:'',cost:0,resolutionDate:null,assignedTechnicianId:technicians[1].id,createdAt:nowTS()},
+  ];
+  const history=[
+    {id:uid(),assetId:assets[1].id,timestamp:nowTS(),actor:'Public',action:'Issue reported: AC leaking water and weak cooling',relatedIssueId:issues[0].id},
+    {id:uid(),assetId:assets[1].id,timestamp:nowTS(),actor:'Admin',action:'Issue assigned to technician Ayesha Khan',relatedIssueId:issues[0].id},
+    {id:uid(),assetId:assets[5].id,timestamp:nowTS(),actor:'Public',action:'Issue reported: Water pump not starting',relatedIssueId:issues[1].id},
+    {id:uid(),assetId:assets[5].id,timestamp:nowTS(),actor:'Admin',action:'Asset status changed to Out of Service (critical safety)',relatedIssueId:issues[1].id},
+    {id:uid(),assetId:assets[5].id,timestamp:nowTS(),actor:'Technician',action:'Maintenance started by Daniel Reyes',relatedIssueId:issues[1].id},
+  ];
+  return {assets,issues,history,technicians,orgName:'MaintainIQ Demo Facility',issueCounter:1003};
+}
+
+/* ============ CONTEXT ============ */
+const AppContext=createContext(null);
+const KEY='maintainiq_state_v1';
+function loadState(){ try{const r=localStorage.getItem(KEY);if(!r) return buildSeed();const p=JSON.parse(r);if(!p.assets) return buildSeed();return p;}catch{return buildSeed();} }
+
+function AppProvider({children}){
+  const [state,setState]=useState(loadState);
+  const [role,setRole]=useState('Administrator');
+  const [currentTechnicianId,setCurrentTechnicianId]=useState(()=>loadState().technicians?.[0]?.id||null);
+  const [route,setRoute]=useState(()=>location.hash||'#/dashboard');
+  const [toast,setToast]=useState(null);
+
+  useEffect(()=>{const h=()=>setRoute(location.hash||'#/dashboard');addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h)},[]);
+  useEffect(()=>{localStorage.setItem(KEY,JSON.stringify(state))},[state]);
+
+  const showToast=useCallback((msg,kind='info')=>{setToast({msg,kind,id:uid()});setTimeout(()=>setToast(null),3200)},[]);
+  const resetDemo=useCallback(()=>{const f=buildSeed();setState(f);setCurrentTechnicianId(f.technicians[0].id);showToast('Demo data has been reset.','success')},[showToast]);
+
+  const addAsset=useCallback(data=>{let err=null;setState(s=>{if(s.assets.some(a=>a.code.toLowerCase()===data.code.toLowerCase())){err='Asset code already exists.';return s;}const a={id:uid(),status:'Operational',currentCondition:'Good',...data};return {...s,assets:[...s.assets,a],history:[...s.history,{id:uid(),assetId:a.id,timestamp:nowTS(),actor:'Admin',action:`Asset created: ${a.name}`,relatedIssueId:null}]}});return err;},[]);
+
+  const updateAsset=useCallback((id,patch)=>{let err=null;setState(s=>{if(patch.code){if(s.assets.some(a=>a.id!==id&&a.code.toLowerCase()===patch.code.toLowerCase())){err='Asset code already exists.';return s;}}const prev=s.assets.find(a=>a.id===id);const next=s.assets.map(a=>a.id===id?{...a,...patch}:a);const changes=[];if(prev&&patch.status&&prev.status!==patch.status) changes.push(`Status: ${prev.status} → ${patch.status}`);if(prev&&patch.currentCondition&&prev.currentCondition!==patch.currentCondition) changes.push(`Condition: ${prev.currentCondition} → ${patch.currentCondition}`);if(prev&&patch.name&&prev.name!==patch.name) changes.push(`Renamed: ${prev.name} → ${patch.name}`);if(prev&&patch.location&&prev.location!==patch.location) changes.push(`Location → ${patch.location}`);const hist=changes.map(c=>({id:uid(),assetId:id,timestamp:nowTS(),actor:'Admin',action:c,relatedIssueId:null}));return {...s,assets:next,history:[...s.history,...hist]}});return err;},[]);
+
+  const deleteAsset=useCallback(id=>{setState(s=>({...s,assets:s.assets.filter(a=>a.id!==id),issues:s.issues.filter(i=>i.assetId!==id),history:s.history.filter(h=>h.assetId!==id)}))},[]);
+
+  const addIssue=useCallback(data=>{let created=null;setState(s=>{const n=s.issueCounter||1000;const iss={id:uid(),issueNumber:`ISS-${n}`,status:'Reported',aiSuggested:false,userEdited:false,maintenanceNotes:'',partsReplaced:'',cost:0,resolutionDate:null,assignedTechnicianId:null,createdAt:nowTS(),...data};created=iss;const assets=s.assets.map(a=>a.id!==iss.assetId||['Retired','Out of Service'].includes(a.status)?a:{...a,status:'Issue Reported'});const hist=[{id:uid(),assetId:iss.assetId,timestamp:nowTS(),actor:'Public',action:`Issue reported: ${iss.title}`,relatedIssueId:iss.id}];if(iss.priority==='Critical') hist.push({id:uid(),assetId:iss.assetId,timestamp:nowTS(),actor:'Admin',action:'Critical issue flagged',relatedIssueId:iss.id});return {...s,issues:[...s.issues,iss],assets,history:[...s.history,...hist],issueCounter:n+1}});return created;},[]);
+
+  const updateIssue=useCallback((id,patch,actor='Admin')=>{let err=null;setState(s=>{const prev=s.issues.find(i=>i.id===id);if(!prev){err='Not found';return s;}if(prev.status==='Closed'&&!patch._forceReopen){err='Closed issue must be Reopened before editing.';return s;}if(patch.cost!==undefined&&patch.cost<0){err='Cost cannot be negative.';return s;}const next={...prev,...patch};delete next._forceReopen;let issues=s.issues.map(i=>i.id===id?next:i);let assets=s.assets;const events=[];if(patch.status&&patch.status!==prev.status){events.push(`Issue ${prev.issueNumber} status: ${prev.status} → ${patch.status}`);const a=s.assets.find(x=>x.id===prev.assetId);if(a&&a.status!=='Retired'){let ns=a.status;if(patch.status==='Inspection Started') ns='Under Inspection';else if(patch.status==='Maintenance In Progress'||patch.status==='Waiting for Parts') ns='Under Maintenance';else if(patch.status==='Resolved'||patch.status==='Closed') ns='Operational';else if(patch.status==='Reopened') ns='Issue Reported';if(ns!==a.status){assets=assets.map(x=>x.id===a.id?{...x,status:ns}:x);events.push(`Asset status auto-updated: ${a.status} → ${ns}`);}}}if(patch.assignedTechnicianId&&patch.assignedTechnicianId!==prev.assignedTechnicianId){const t=s.technicians.find(t=>t.id===patch.assignedTechnicianId);events.push(`Issue ${prev.issueNumber} assigned to ${t?.name||'technician'}`);if(!patch.status&&prev.status==='Reported'){const u={...next,status:'Assigned'};issues=issues.map(i=>i.id===id?u:i);}}if(patch.maintenanceNotes&&patch.maintenanceNotes!==prev.maintenanceNotes) events.push(`Maintenance notes updated on ${prev.issueNumber}`);const hist=events.map(a=>({id:uid(),assetId:prev.assetId,timestamp:nowTS(),actor,action:a,relatedIssueId:prev.id}));return {...s,issues,assets,history:[...s.history,...hist]}});return err;},[]);
+
+  const setIssueStatus=useCallback((id,ns,actor='Admin')=>updateIssue(id,{status:ns,...(ns==='Reopened'?{_forceReopen:true}:{})},actor),[updateIssue]);
+
+  const markOOS=useCallback((id,reason='Critical safety issue')=>{setState(s=>({...s,assets:s.assets.map(a=>a.id===id?{...a,status:'Out of Service'}:a),history:[...s.history,{id:uid(),assetId:id,timestamp:nowTS(),actor:'Admin',action:`Asset set Out of Service — ${reason}`,relatedIssueId:null}]}))},[]);
+
+  const value={...state,role,setRole,currentTechnicianId,setCurrentTechnicianId,route,setRoute,resetDemo,showToast,toast,addAsset,updateAsset,deleteAsset,addIssue,updateIssue,setIssueStatus,markOOS};
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+const useApp=()=>useContext(AppContext);
+
+/* ============ UI PRIMITIVES ============ */
+const btn={primary:'inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700',secondary:'inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-300 hover:bg-slate-50',danger:'inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-rose-600 text-white hover:bg-rose-700',success:'inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-emerald-600 text-white hover:bg-emerald-700',ghost:'inline-flex items-center gap-2 px-2 py-1 rounded-md text-xs font-medium text-slate-600 hover:bg-slate-100'};
+const card='bg-white rounded-xl border border-slate-200 shadow-sm';
+const inputCls='w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white';
+const labelCls='block text-xs font-semibold text-slate-600 mb-1 uppercase tracking-wide';
+const badgeCls='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium';
+
+function Modal({open,onClose,title,children,size='md'}){
+  useEffect(()=>{const k=e=>{if(e.key==='Escape')onClose?.()};if(open)addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[open,onClose]);
+  if(!open) return null;
+  const sz={sm:'max-w-md',md:'max-w-2xl',lg:'max-w-4xl',xl:'max-w-6xl'}[size];
+  return <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}/>
+    <div className={`relative bg-white rounded-2xl shadow-2xl w-full ${sz} max-h-[90vh] overflow-hidden flex flex-col`}>
+      <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <h3 className="text-lg font-semibold text-slate-800">{title}</h3>
+        <button onClick={onClose} className="text-slate-400 hover:text-slate-700 text-2xl leading-none">×</button>
+      </div>
+      <div className="p-6 overflow-y-auto">{children}</div>
+    </div>
+  </div>;
+}
+function Stat({label,value,sub,tone='slate'}){
+  const t={slate:'from-slate-50 to-white text-slate-800',indigo:'from-indigo-50 to-white text-indigo-800',emerald:'from-emerald-50 to-white text-emerald-800',amber:'from-amber-50 to-white text-amber-800',rose:'from-rose-50 to-white text-rose-800',sky:'from-sky-50 to-white text-sky-800'}[tone];
+  return <div className={`${card} p-4 bg-gradient-to-br ${t}`}>
+    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">{label}</div>
+    <div className="text-3xl font-bold mt-1">{value}</div>
+    {sub&&<div className="text-xs mt-1 opacity-70">{sub}</div>}
+  </div>;
+}
+function Toast({toast}){if(!toast) return null;const t={success:'bg-emerald-600',error:'bg-rose-600',info:'bg-slate-800'}[toast.kind]||'bg-slate-800';return <div className={`fixed bottom-6 right-6 z-[60] ${t} text-white px-4 py-3 rounded-lg shadow-lg text-sm font-medium max-w-sm`}>{toast.msg}</div>;}
+function Empty({title,hint,icon='📭'}){return <div className="text-center py-16 px-6"><div className="text-5xl mb-3">{icon}</div><div className="text-slate-800 font-semibold">{title}</div>{hint&&<div className="text-slate-500 text-sm mt-1">{hint}</div>}</div>;}
+
+/* ============ TOPBAR ============ */
+function TopBar(){
+  const {role,setRole,resetDemo,technicians,currentTechnicianId,setCurrentTechnicianId,route,setRoute,orgName}=useApp();
+  const goto=r=>{location.hash=r;setRoute(r)};
+  const rb=(n,c)=><button key={n} onClick={()=>setRole(n)} className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${role===n?`${c} shadow`:'text-slate-600 hover:bg-slate-100'}`}>{n}</button>;
+  const isPub=route.startsWith('#/public/');
+  return <header className="sticky top-0 z-40 bg-white/90 backdrop-blur border-b border-slate-200">
+    <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3 justify-between">
+      <div className="flex items-center gap-3 cursor-pointer" onClick={()=>goto('#/dashboard')}>
+        <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-700 grid place-items-center text-white font-bold shadow">M</div>
+        <div><div className="font-bold text-slate-800 leading-tight">MaintainIQ</div><div className="text-[11px] text-slate-500 leading-tight">{orgName}</div></div>
+      </div>
+      {!isPub && <nav className="hidden md:flex items-center gap-1 bg-slate-100 rounded-lg p-1">
+        {[{r:'#/dashboard',l:'Dashboard'},{r:'#/assets',l:'Assets'},{r:'#/issues',l:'Issues'},{r:'#/history',l:'History'}].map(x=>
+          <button key={x.r} onClick={()=>goto(x.r)} className={`px-3 py-1.5 rounded-md text-sm font-medium ${route.startsWith(x.r)?'bg-white text-indigo-700 shadow-sm':'text-slate-600 hover:text-slate-900'}`}>{x.l}</button>)}
+      </nav>}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-1">
+          {rb('Administrator','bg-indigo-600 text-white')}
+          {rb('Technician','bg-sky-600 text-white')}
+          {rb('Public User','bg-emerald-600 text-white')}
+        </div>
+        {role==='Technician'&&<select className={inputCls+' text-sm py-1 w-auto'} value={currentTechnicianId||''} onChange={e=>setCurrentTechnicianId(e.target.value)}>{technicians.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>}
+        <button className={btn.secondary+' text-xs'} onClick={resetDemo}>↺ Reset Demo</button>
+      </div>
+    </div>
+    {!isPub && <div className="md:hidden max-w-7xl mx-auto px-4 pb-3 flex gap-1 overflow-x-auto">
+      {[{r:'#/dashboard',l:'Dashboard'},{r:'#/assets',l:'Assets'},{r:'#/issues',l:'Issues'},{r:'#/history',l:'History'}].map(x=>
+        <button key={x.r} onClick={()=>goto(x.r)} className={`px-3 py-1.5 rounded-md text-sm font-medium whitespace-nowrap ${route.startsWith(x.r)?'bg-indigo-600 text-white':'bg-slate-100 text-slate-600'}`}>{x.l}</button>)}
+    </div>}
+  </header>;
+}
+
+/* ============ DASHBOARD ============ */
+function Dashboard(){
+  const {assets,issues,history,technicians,role,currentTechnicianId,setRoute}=useApp();
+  const goto=r=>{location.hash=r;setRoute(r)};
+  const scoped=useMemo(()=>role==='Technician'?issues.filter(i=>i.assignedTechnicianId===currentTechnicianId):issues,[issues,role,currentTechnicianId]);
+  const open=scoped.filter(i=>!['Closed','Resolved'].includes(i.status));
+  const crit=scoped.filter(i=>i.priority==='Critical'&&!['Closed','Resolved'].includes(i.status));
+  const opAssets=assets.filter(a=>a.status==='Operational');
+  const down=assets.filter(a=>['Out of Service','Under Maintenance','Under Inspection'].includes(a.status));
+  const upcoming=assets.filter(a=>a.status!=='Retired'&&a.nextServiceDate).filter(a=>(new Date(a.nextServiceDate)-new Date())/(1000*60*60*24)<=30).sort((a,b)=>new Date(a.nextServiceDate)-new Date(b.nextServiceDate));
+  const recent=[...history].sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)).slice(0,8);
+  return <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div className="flex items-end justify-between flex-wrap gap-3">
+      <div><h1 className="text-2xl font-bold text-slate-800">{role==='Technician'?'Technician Workspace':'Operations Dashboard'}</h1><p className="text-slate-500 text-sm">Live overview of assets, issues, and maintenance activity.</p></div>
+      <div className="flex gap-2"><button className={btn.secondary} onClick={()=>goto('#/assets')}>Manage Assets</button><button className={btn.primary} onClick={()=>goto('#/issues')}>View Issues</button></div>
+    </div>
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <Stat label="Total Assets" value={assets.length} sub={`${opAssets.length} operational`} tone="indigo"/>
+      <Stat label="Open Issues" value={open.length} sub={`${scoped.length} total`} tone="amber"/>
+      <Stat label="Critical" value={crit.length} sub="requires attention" tone="rose"/>
+      <Stat label="In Maintenance" value={down.length} sub="under work" tone="sky"/>
+      <Stat label="Technicians" value={technicians.length} sub="on staff" tone="emerald"/>
+      <Stat label="Upcoming Service" value={upcoming.length} sub="≤ 30 days" tone="slate"/>
+    </div>
+    <div className="grid lg:grid-cols-3 gap-4">
+      <div className={`${card} p-5 lg:col-span-2`}>
+        <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-slate-800">Priority Issues</h2><button onClick={()=>goto('#/issues')} className="text-xs text-indigo-600 hover:underline">See all →</button></div>
+        <div className="space-y-2">
+          {open.length===0?<div className="text-sm text-slate-500 py-6 text-center">No open issues. All systems nominal.</div>:
+            open.sort((a,b)=>['Critical','High','Medium','Low'].indexOf(a.priority)-['Critical','High','Medium','Low'].indexOf(b.priority)).slice(0,6).map(i=>{const a=assets.find(x=>x.id===i.assetId);return <button key={i.id} onClick={()=>{const r=`#/issues/${i.id}`;location.hash=r;setRoute(r)}} className="w-full flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-left transition"><span className={`${badgeCls} ${priorityColor(i.priority)} shrink-0`}>{i.priority}</span><div className="flex-1 min-w-0"><div className="text-sm font-medium text-slate-800 truncate">{i.title}</div><div className="text-xs text-slate-500 truncate">{a?.name} · {a?.location}</div></div><span className={`${badgeCls} ${issueStatusColor(i.status)} shrink-0 hidden sm:inline-flex`}>{i.status}</span></button>})}
+        </div>
+      </div>
+      <div className={`${card} p-5`}>
+        <h2 className="font-semibold text-slate-800 mb-3">Upcoming Service (30d)</h2>
+        <div className="space-y-2">
+          {upcoming.length===0&&<div className="text-sm text-slate-500 py-4 text-center">Nothing due soon.</div>}
+          {upcoming.slice(0,6).map(a=><div key={a.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50"><div className="min-w-0"><div className="text-sm font-medium text-slate-800 truncate">{a.name}</div><div className="text-xs text-slate-500 truncate">{a.code} · {a.location}</div></div><div className="text-right shrink-0"><div className="text-xs font-semibold text-indigo-700">{fmtDate(a.nextServiceDate)}</div><span className={`${badgeCls} ${assetStatusColor(a.status)} text-[10px]`}>{a.status}</span></div></div>)}
+        </div>
+      </div>
+    </div>
+    <div className={`${card} p-5`}>
+      <h2 className="font-semibold text-slate-800 mb-3">Recent Activity</h2>
+      <div className="space-y-3">
+        {recent.length===0&&<div className="text-sm text-slate-500">No activity yet.</div>}
+        {recent.map(h=>{const a=assets.find(x=>x.id===h.assetId);return <div key={h.id} className="flex gap-3"><div className="w-2 h-2 rounded-full bg-indigo-500 mt-2 shrink-0"/><div className="flex-1"><div className="text-sm text-slate-800">{h.action}</div><div className="text-xs text-slate-500">{a?.name} · <span className="font-medium">{h.actor}</span> · {fmtDateTime(h.timestamp)}</div></div></div>})}
+      </div>
+    </div>
+  </div>;
+}
+
+/* ============ ASSETS ============ */
+const CONDITIONS=['Excellent','Good','Fair','Poor'];
+function AssetForm({initial,onSave,onCancel,existingCodes}){
+  const [f,setF]=useState(initial||{code:'',name:'',category:'IT/Electronics',location:'',currentCondition:'Good',status:'Operational',lastServiceDate:'',nextServiceDate:''});
+  const [e,setE]=useState({});
+  const validate=()=>{const err={};if(!f.code.trim()) err.code='Code is required';else if(existingCodes.map(c=>c.toLowerCase()).includes(f.code.toLowerCase())) err.code='This code is already in use';if(!f.name.trim()) err.name='Name is required';if(!f.location.trim()) err.location='Location is required';if(f.lastServiceDate&&f.nextServiceDate&&f.nextServiceDate<f.lastServiceDate) err.nextServiceDate='Must be on/after last service date';setE(err);return Object.keys(err).length===0};
+  return <div className="space-y-4">
+    <div className="grid sm:grid-cols-2 gap-4">
+      <div><label className={labelCls}>Asset Code *</label><input className={inputCls} placeholder="AST-XXX-001" value={f.code} onChange={e=>setF({...f,code:e.target.value.toUpperCase()})}/>{e.code&&<div className="text-xs text-rose-600 mt-1">{e.code}</div>}</div>
+      <div><label className={labelCls}>Name *</label><input className={inputCls} value={f.name} onChange={e=>setF({...f,name:e.target.value})}/>{e.name&&<div className="text-xs text-rose-600 mt-1">{e.name}</div>}</div>
+      <div><label className={labelCls}>Category</label><select className={inputCls} value={f.category} onChange={e=>setF({...f,category:e.target.value})}>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+      <div><label className={labelCls}>Location *</label><input className={inputCls} value={f.location} onChange={e=>setF({...f,location:e.target.value})}/>{e.location&&<div className="text-xs text-rose-600 mt-1">{e.location}</div>}</div>
+      <div><label className={labelCls}>Condition</label><select className={inputCls} value={f.currentCondition} onChange={e=>setF({...f,currentCondition:e.target.value})}>{CONDITIONS.map(c=><option key={c}>{c}</option>)}</select></div>
+      <div><label className={labelCls}>Status</label><select className={inputCls} value={f.status} onChange={e=>setF({...f,status:e.target.value})}>{ASSET_STATUSES.map(s=><option key={s}>{s}</option>)}</select></div>
+      <div><label className={labelCls}>Last Service</label><input type="date" className={inputCls} value={f.lastServiceDate||''} onChange={e=>setF({...f,lastServiceDate:e.target.value})}/></div>
+      <div><label className={labelCls}>Next Service</label><input type="date" className={inputCls} value={f.nextServiceDate||''} onChange={e=>setF({...f,nextServiceDate:e.target.value})}/>{e.nextServiceDate&&<div className="text-xs text-rose-600 mt-1">{e.nextServiceDate}</div>}</div>
+    </div>
+    <div className="flex justify-end gap-2 pt-2"><button className={btn.secondary} onClick={onCancel}>Cancel</button><button className={btn.primary} onClick={()=>{if(validate())onSave(f)}}>Save Asset</button></div>
+  </div>;
+}
+function QRModal({asset,orgName,onClose}){
+  const url=publicUrlFor(asset.code);
+  const printLabel=()=>{const w=window.open('','_blank','width=500,height=700');w.document.write(`<html><head><title>Label ${asset.code}</title><style>body{font-family:system-ui;padding:24px}.label{border:2px dashed #334155;border-radius:12px;padding:20px;max-width:340px;margin:auto;text-align:center}.org{font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.15em}.name{font-size:18px;font-weight:700;margin:8px 0 4px;color:#0f172a}.code{font-family:monospace;background:#f1f5f9;padding:4px 8px;border-radius:6px;display:inline-block;font-size:14px}.loc{font-size:12px;color:#475569;margin-top:6px}img{margin:12px auto;display:block}.instr{font-size:12px;color:#4338ca;font-weight:600;margin-top:4px}</style></head><body><div class="label"><div class="org">${orgName}</div><div class="name">${asset.name}</div><div class="code">${asset.code}</div><div class="loc">${asset.location}</div><img src="${qrImageUrl(url,220)}" width="220" height="220"/><div class="instr">Scan to report an issue</div></div><script>onload=()=>setTimeout(()=>print(),500)<\/script></body></html>`);w.document.close()};
+  return <Modal open onClose={onClose} title={`QR Label — ${asset.code}`}>
+    <div className="grid sm:grid-cols-2 gap-6 items-center">
+      <div className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center bg-slate-50">
+        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{orgName}</div>
+        <div className="font-semibold text-slate-800 mt-1">{asset.name}</div>
+        <div className="text-xs bg-white border border-slate-200 rounded px-2 py-0.5 inline-block mt-1 font-mono">{asset.code}</div>
+        <div className="text-xs text-slate-500 mt-1">{asset.location}</div>
+        <img src={qrImageUrl(url,180)} alt="QR" className="mx-auto my-3" width={180} height={180}/>
+        <div className="text-xs font-semibold text-indigo-700">Scan to report an issue</div>
+      </div>
+      <div className="space-y-2">
+        <div className={labelCls}>Public URL</div>
+        <div className="text-xs bg-slate-100 border border-slate-200 rounded p-2 break-all font-mono">{url}</div>
+        <div className="flex flex-col gap-2 pt-2">
+          <button className={btn.primary} onClick={printLabel}>🖨️ Print / Download Label</button>
+          <button className={btn.secondary} onClick={()=>navigator.clipboard.writeText(url)}>📋 Copy Link</button>
+          <a className={btn.secondary+' justify-center'} href={`#/public/${encodeURIComponent(asset.code)}`} onClick={onClose}>🔗 Open Public Page</a>
+        </div>
+      </div>
+    </div>
+  </Modal>;
+}
+function Assets(){
+  const {assets,addAsset,updateAsset,deleteAsset,role,showToast,orgName}=useApp();
+  const [search,setSearch]=useState('');const [sf,setSf]=useState('All');const [cf,setCf]=useState('All');const [lf,setLf]=useState('All');
+  const [sc,setSc]=useState(false);const [ea,setEa]=useState(null);const [qa,setQa]=useState(null);
+  const locations=useMemo(()=>[...new Set(assets.map(a=>a.location))].sort(),[assets]);
+  const filtered=useMemo(()=>{const q=search.trim().toLowerCase();return assets.filter(a=>{if(sf!=='All'&&a.status!==sf) return false;if(cf!=='All'&&a.category!==cf) return false;if(lf!=='All'&&a.location!==lf) return false;if(q&&!(a.name.toLowerCase().includes(q)||a.code.toLowerCase().includes(q)||a.location.toLowerCase().includes(q))) return false;return true})},[assets,search,sf,cf,lf]);
+  const isAdmin=role==='Administrator';
+  return <div className="max-w-7xl mx-auto px-4 py-6 space-y-4">
+    <div className="flex items-end justify-between flex-wrap gap-3">
+      <div><h1 className="text-2xl font-bold text-slate-800">Asset Registry</h1><p className="text-slate-500 text-sm">Manage physical assets, generate QR labels, and control lifecycle status.</p></div>
+      {isAdmin&&<button className={btn.primary} onClick={()=>setSc(true)}>＋ Add Asset</button>}
+    </div>
+    <div className={`${card} p-4 grid md:grid-cols-5 gap-3`}>
+      <input className={inputCls+' md:col-span-2'} placeholder="Search by name, code, or location…" value={search} onChange={e=>setSearch(e.target.value)}/>
+      <select className={inputCls} value={sf} onChange={e=>setSf(e.target.value)}><option>All</option>{ASSET_STATUSES.map(s=><option key={s}>{s}</option>)}</select>
+      <select className={inputCls} value={cf} onChange={e=>setCf(e.target.value)}><option>All</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select>
+      <select className={inputCls} value={lf} onChange={e=>setLf(e.target.value)}><option>All</option>{locations.map(l=><option key={l}>{l}</option>)}</select>
+    </div>
+    {filtered.length===0?<div className={card}><Empty title="No assets match" hint="Adjust filters or add a new asset." icon="🏷️"/></div>:
+    <div className={`${card} overflow-hidden`}>
+      <div className="overflow-x-auto"><table className="w-full text-sm">
+        <thead className="bg-slate-50 text-slate-600"><tr>
+          <th className="text-left px-4 py-3 font-semibold">Asset</th><th className="text-left px-4 py-3 font-semibold">Code</th><th className="text-left px-4 py-3 font-semibold">Category</th><th className="text-left px-4 py-3 font-semibold">Location</th><th className="text-left px-4 py-3 font-semibold">Status</th><th className="text-left px-4 py-3 font-semibold">Next Service</th><th className="text-right px-4 py-3 font-semibold">Actions</th>
+        </tr></thead>
+        <tbody className="divide-y divide-slate-100">{filtered.map(a=><tr key={a.id} className="hover:bg-slate-50">
+          <td className="px-4 py-3 font-medium text-slate-800">{a.name}</td>
+          <td className="px-4 py-3 font-mono text-xs">{a.code}</td>
+          <td className="px-4 py-3">{a.category}</td>
+          <td className="px-4 py-3 text-slate-600">{a.location}</td>
+          <td className="px-4 py-3"><span className={`${badgeCls} ${assetStatusColor(a.status)}`}>{a.status}</span></td>
+          <td className="px-4 py-3">{fmtDate(a.nextServiceDate)}</td>
+          <td className="px-4 py-3 text-right whitespace-nowrap">
+            <button className={btn.ghost} onClick={()=>setQa(a)}>QR</button>
+            <a className={btn.ghost} href={`#/public/${encodeURIComponent(a.code)}`}>View</a>
+            {isAdmin&&<button className={btn.ghost} onClick={()=>setEa(a)}>Edit</button>}
+            {isAdmin&&<button className={btn.ghost+' text-rose-600'} onClick={()=>{if(confirm(`Delete "${a.name}"?`)){deleteAsset(a.id);showToast('Asset deleted.','success')}}}>Delete</button>}
+          </td>
+        </tr>)}</tbody>
+      </table></div>
+    </div>}
+    <Modal open={sc} onClose={()=>setSc(false)} title="Create Asset" size="lg">
+      <AssetForm onCancel={()=>setSc(false)} existingCodes={assets.map(a=>a.code)} onSave={f=>{const err=addAsset(f);if(err){showToast(err,'error');return}showToast('Asset created.','success');setSc(false)}}/>
+    </Modal>
+    <Modal open={!!ea} onClose={()=>setEa(null)} title={`Edit — ${ea?.name||''}`} size="lg">
+      {ea&&<AssetForm initial={ea} onCancel={()=>setEa(null)} existingCodes={assets.filter(a=>a.id!==ea.id).map(a=>a.code)} onSave={f=>{const err=updateAsset(ea.id,f);if(err){showToast(err,'error');return}showToast('Asset updated.','success');setEa(null)}}/>}
+    </Modal>
+    {qa&&<QRModal asset={qa} orgName={orgName} onClose={()=>setQa(null)}/>}
+  </div>;
+}
+
+/* ============ AI TRIAGE ============ */
+function AITriage({onResult}){
+  const [text,setText]=useState('');const [loading,setLoading]=useState(false);const [error,setError]=useState(null);const [result,setResult]=useState(null);const [edited,setEdited]=useState(false);
+  const run=async()=>{if(!text.trim())return;setLoading(true);setError(null);setResult(null);setEdited(false);try{const r=await runAITriage(text);setResult(r)}catch{setError('AI is currently unavailable. You can fill the form manually below.');setResult({title:text.slice(0,60),category:'General',priority:'Medium',causes:[],checks:[],hazard:false})}finally{setLoading(false)}};
+  const patch=(k,v)=>{setResult(r=>({...r,[k]:v}));setEdited(true)};
+  const accept=()=>onResult({title:result.title,category:result.category,priority:result.priority,description:text,aiSuggested:!error,userEdited:edited});
+  return <div className="space-y-4">
+    <div>
+      <label className={labelCls}>Describe the problem in your own words</label>
+      <textarea className={inputCls+' min-h-[110px] resize-y'} placeholder='e.g. "The AC is leaking water, making unusual noise, and cooling is weak."' value={text} onChange={e=>setText(e.target.value)}/>
+      <div className="flex justify-between items-center mt-2 flex-wrap gap-2">
+        <div className="text-xs text-slate-500">Our AI will suggest a title, category, priority, causes and safe first checks.</div>
+        <button className={btn.primary} onClick={run} disabled={!text.trim()||loading}>{loading?'Analyzing…':'🤖 Run AI Triage'}</button>
+      </div>
+    </div>
+    {loading&&<div className={`${card} p-5 space-y-3`}>
+      <div className="flex items-center gap-2 text-sm text-indigo-700 font-medium"><span className="inline-block w-2 h-2 rounded-full bg-indigo-500 animate-ping"/>AI is analyzing the issue…</div>
+      <div className="space-y-2"><div className="skeleton h-4 w-3/4"/><div className="skeleton h-4 w-2/3"/><div className="skeleton h-16 w-full"/><div className="skeleton h-16 w-full"/></div>
+    </div>}
+    {error&&!loading&&<div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">{error}</div>}
+    {result&&!loading&&<div className={`${card} p-5 space-y-4 border-l-4 border-indigo-500`}>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-2"><span className="text-lg">🤖</span><span className="font-semibold text-slate-800">AI Suggestions</span>{edited&&<span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-amber-100 text-amber-800">User edited</span>}{result.hazard&&<span className={`${badgeCls} bg-rose-600 text-white animate-pulse`}>⚠️ Hazard detected</span>}</div>
+        <div className="text-xs text-slate-500">Review and edit before submitting.</div>
+      </div>
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="sm:col-span-2"><label className={labelCls}>Suggested Title</label><input className={inputCls} value={result.title} onChange={e=>patch('title',e.target.value)}/></div>
+        <div><label className={labelCls}>Priority</label><select className={inputCls} value={result.priority} onChange={e=>patch('priority',e.target.value)}>{PRIORITIES.map(p=><option key={p}>{p}</option>)}</select><div className="mt-1"><span className={`${badgeCls} ${priorityColor(result.priority)}`}>{result.priority}</span></div></div>
+        <div><label className={labelCls}>Category</label><select className={inputCls} value={result.category} onChange={e=>patch('category',e.target.value)}>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+      </div>
+      {result.causes?.length>0&&<div><div className={labelCls}>Possible Causes</div><ul className="list-disc list-inside space-y-1 text-sm text-slate-700 bg-slate-50 rounded-lg p-3 border border-slate-200">{result.causes.map((c,i)=><li key={i}>{c}</li>)}</ul></div>}
+      {result.checks?.length>0&&<div><div className={labelCls+' flex items-center gap-2'}>Safe Initial Diagnostic Checks {result.hazard&&<span className="text-rose-600 font-bold normal-case">— SAFETY WARNING</span>}</div><ol className={`list-decimal list-inside space-y-1 text-sm rounded-lg p-3 border ${result.hazard?'bg-rose-50 border-rose-300 text-rose-900':'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>{result.checks.map((c,i)=><li key={i}>{c}</li>)}</ol></div>}
+      <div className="flex justify-end gap-2 pt-2"><button className={btn.secondary} onClick={()=>setResult(null)}>Discard</button><button className={btn.success} onClick={accept}>Use Suggestions →</button></div>
+    </div>}
+  </div>;
+}
+
+/* ============ REPORT ISSUE ============ */
+function ReportIssue({asset,onSubmit,onCancel}){
+  const [mode,setMode]=useState('ai');
+  const [f,setF]=useState({title:'',description:'',category:'General',priority:'Medium',reporterName:'',reporterContact:'',aiSuggested:false,userEdited:false});
+  const [error,setError]=useState('');
+  const submit=()=>{if(!f.title.trim())return setError('A title is required.');if(!f.description.trim())return setError('A description is required.');if(!f.reporterName.trim())return setError('Please provide your name.');setError('');onSubmit(f)};
+  return <div className="space-y-4">
+    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm">Reporting an issue for: <span className="font-semibold text-slate-800">{asset.name}</span> <span className="text-slate-500">· {asset.code} · {asset.location}</span></div>
+    <div className="flex gap-1 bg-slate-100 rounded-lg p-1 w-fit">
+      <button onClick={()=>setMode('ai')} className={`px-3 py-1.5 rounded-md text-sm font-medium ${mode==='ai'?'bg-white text-indigo-700 shadow-sm':'text-slate-600'}`}>🤖 AI-Assisted</button>
+      <button onClick={()=>setMode('manual')} className={`px-3 py-1.5 rounded-md text-sm font-medium ${mode==='manual'?'bg-white text-indigo-700 shadow-sm':'text-slate-600'}`}>✍️ Manual</button>
+    </div>
+    {mode==='ai'&&<AITriage onResult={r=>{setF(x=>({...x,...r}));setMode('manual')}}/>}
+    {mode==='manual'&&<div className="space-y-3">
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div className="sm:col-span-2"><label className={labelCls}>Title *</label><input className={inputCls} value={f.title} onChange={e=>setF({...f,title:e.target.value,userEdited:f.aiSuggested})}/></div>
+        <div className="sm:col-span-2"><label className={labelCls}>Description *</label><textarea className={inputCls+' min-h-[80px] resize-y'} value={f.description} onChange={e=>setF({...f,description:e.target.value,userEdited:f.aiSuggested})}/></div>
+        <div><label className={labelCls}>Category</label><select className={inputCls} value={f.category} onChange={e=>setF({...f,category:e.target.value,userEdited:f.aiSuggested})}>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+        <div><label className={labelCls}>Priority</label><select className={inputCls} value={f.priority} onChange={e=>setF({...f,priority:e.target.value,userEdited:f.aiSuggested})}>{PRIORITIES.map(p=><option key={p}>{p}</option>)}</select><div className="mt-1"><span className={`${badgeCls} ${priorityColor(f.priority)}`}>{f.priority}</span></div></div>
+        <div><label className={labelCls}>Your Name *</label><input className={inputCls} value={f.reporterName} onChange={e=>setF({...f,reporterName:e.target.value})}/></div>
+        <div><label className={labelCls}>Contact (optional)</label><input className={inputCls} value={f.reporterContact} onChange={e=>setF({...f,reporterContact:e.target.value})}/></div>
+      </div>
+      {f.aiSuggested&&<div className="text-xs text-slate-500">🤖 Fields prefilled by AI triage.{f.userEdited&&' (modified by you)'}</div>}
+      {error&&<div className="text-sm text-rose-600">{error}</div>}
+      <div className="flex justify-end gap-2 pt-2"><button className={btn.secondary} onClick={onCancel}>Cancel</button><button className={btn.success} onClick={submit}>Submit Issue</button></div>
+    </div>}
+  </div>;
+}
+
+/* ============ PUBLIC PAGE ============ */
+function PublicPage({code}){
+  const {assets,history,addIssue,orgName,showToast}=useApp();
+  const [showReport,setShowReport]=useState(false);const [submitted,setSubmitted]=useState(null);
+  const asset=useMemo(()=>assets.find(a=>a.code.toLowerCase()===(code||'').toLowerCase()),[assets,code]);
+  if(!asset){return <div className="min-h-screen bg-slate-50 grid place-items-center px-4"><div className={`${card} p-8 max-w-md w-full text-center`}><div className="text-6xl mb-3">❓</div><h1 className="text-xl font-bold text-slate-800">Asset Not Found</h1><p className="text-slate-500 text-sm mt-2">The asset code <span className="font-mono text-slate-700">"{code}"</span> is not registered in {orgName}.</p><a href="#/dashboard" className={btn.secondary+' mt-4'}>← Back</a></div></div>;}
+  const pubHist=history.filter(h=>h.assetId===asset.id&&h.actor!=='Admin'&&!h.action.toLowerCase().includes('cost')&&!h.action.toLowerCase().includes('notes')).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)).slice(0,8);
+  const isRet=asset.status==='Retired';
+  const handleSubmit=data=>{const c=addIssue({...data,assetId:asset.id});setShowReport(false);setSubmitted(c);showToast(`Issue ${c.issueNumber} submitted.`,'success')};
+  return <div className="min-h-screen bg-gradient-to-b from-slate-100 to-slate-50">
+    <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
+      <div className="text-center py-2"><div className="text-[10px] uppercase tracking-widest text-slate-500 font-semibold">{orgName}</div><div className="text-xs text-slate-400">Public Asset Information</div></div>
+      {isRet&&<div className="rounded-xl bg-slate-800 text-white p-4 flex items-center gap-3 shadow-lg"><div className="text-3xl">🚫</div><div><div className="font-bold uppercase tracking-wider text-sm">Retired Asset</div><div className="text-slate-300 text-xs">This asset is no longer in active service.</div></div></div>}
+      <div className={`${card} p-6`}>
+        <div className="flex items-start justify-between gap-3 flex-wrap"><div><h1 className="text-2xl font-bold text-slate-800">{asset.name}</h1><div className="text-sm text-slate-500 mt-1"><span className="font-mono bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5">{asset.code}</span><span className="mx-2">·</span>{asset.category}</div></div><span className={`${badgeCls} ${assetStatusColor(asset.status)} text-sm px-3 py-1`}>{asset.status}</span></div>
+        <div className="mt-5 grid sm:grid-cols-2 gap-3 text-sm">
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Location</div><div className="text-slate-800 font-medium">{asset.location}</div></div>
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Current Condition</div><div className="text-slate-800 font-medium">{asset.currentCondition}</div></div>
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Last Serviced</div><div className="text-slate-800 font-medium">{fmtDate(asset.lastServiceDate)}</div></div>
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Next Service</div><div className="text-slate-800 font-medium">{fmtDate(asset.nextServiceDate)}</div></div>
+        </div>
+        {!isRet&&<button onClick={()=>setShowReport(true)} className={btn.primary+' mt-6 w-full justify-center text-base py-3'}>📢 Report an Issue</button>}
+      </div>
+      <div className={`${card} p-6`}>
+        <h2 className="font-semibold text-slate-800 mb-3">Recent Activity</h2>
+        {pubHist.length===0?<div className="text-sm text-slate-500 py-4 text-center">No recent public activity.</div>:
+        <div className="space-y-3">{pubHist.map(h=><div key={h.id} className="flex gap-3"><div className="w-2 h-2 rounded-full bg-indigo-500 mt-2 shrink-0"/><div className="flex-1"><div className="text-sm text-slate-700">{h.action}</div><div className="text-xs text-slate-500">{fmtDateTime(h.timestamp)}</div></div></div>)}</div>}
+      </div>
+      <div className="text-center text-[11px] text-slate-400 pt-2">Powered by MaintainIQ · No personal data is required to view this page.</div>
+    </div>
+    <Modal open={showReport} onClose={()=>setShowReport(false)} title="Report an Issue" size="lg"><ReportIssue asset={asset} onSubmit={handleSubmit} onCancel={()=>setShowReport(false)}/></Modal>
+    <Modal open={!!submitted} onClose={()=>setSubmitted(null)} title="Issue Submitted" size="sm">{submitted&&<div className="text-center py-4"><div className="text-5xl mb-3">✅</div><div className="font-semibold text-slate-800">Thank you!</div><div className="text-slate-500 text-sm mt-1">Your report has been logged as</div><div className="font-mono text-lg text-indigo-700 mt-1">{submitted.issueNumber}</div><button className={btn.primary+' mt-4'} onClick={()=>setSubmitted(null)}>Close</button></div>}</Modal>
+  </div>;
+}
+
+/* ============ ISSUES ============ */
+function IssueDetail({issue,onClose}){
+  const {assets,technicians,updateIssue,setIssueStatus,markOOS,role,currentTechnicianId,showToast,history}=useApp();
+  const asset=assets.find(a=>a.id===issue.assetId);const tech=technicians.find(t=>t.id===issue.assignedTechnicianId);
+  const isAdmin=role==='Administrator';const isTech=role==='Technician';const canEdit=isAdmin||(isTech&&issue.assignedTechnicianId===currentTechnicianId);const isClosed=issue.status==='Closed';
+  const [f,setF]=useState({maintenanceNotes:issue.maintenanceNotes||'',partsReplaced:issue.partsReplaced||'',cost:issue.cost||0,resolutionDate:issue.resolutionDate||'',assignedTechnicianId:issue.assignedTechnicianId||''});
+  const [error,setError]=useState('');
+  const rel=useMemo(()=>history.filter(h=>h.relatedIssueId===issue.id).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)),[history,issue]);
+  const save=()=>{setError('');if(f.cost<0) return setError('Cost cannot be negative.');const actor=isTech?'Technician':'Admin';const err=updateIssue(issue.id,{...f,cost:Number(f.cost)||0},actor);if(err){setError(err);return}showToast('Issue updated.','success')};
+  const doStatus=next=>{setError('');const actor=isTech?'Technician':'Admin';if(next==='Resolved'){if(!f.maintenanceNotes.trim()) return setError('Maintenance notes are required before resolving.');const rd=f.resolutionDate||todayISO();if(asset?.nextServiceDate&&asset.nextServiceDate<rd) return setError('Next service date is before resolution date. Update asset first.');updateIssue(issue.id,{...f,cost:Number(f.cost)||0,resolutionDate:rd},actor)}else{updateIssue(issue.id,{...f,cost:Number(f.cost)||0},actor)}const err=setIssueStatus(issue.id,next,actor);if(err){setError(err);return}showToast(`Status → ${next}`,'success')};
+  return <div className="space-y-5">
+    <div className="flex items-center justify-between flex-wrap gap-2"><div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-sm text-slate-500">{issue.issueNumber}</span><span className={`${badgeCls} ${priorityColor(issue.priority)}`}>{issue.priority}</span><span className={`${badgeCls} ${issueStatusColor(issue.status)}`}>{issue.status}</span>{issue.aiSuggested&&<span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-indigo-100 text-indigo-800">🤖 AI Triaged{issue.userEdited&&' · edited'}</span>}</div><div className="text-xs text-slate-500">Created {fmtDateTime(issue.createdAt)}</div></div>
+    <div><h2 className="text-xl font-bold text-slate-800">{issue.title}</h2><p className="text-slate-600 mt-1 text-sm">{issue.description}</p></div>
+    <div className="grid sm:grid-cols-2 gap-3 text-sm">
+      <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Asset</div><div className="font-medium text-slate-800">{asset?.name}</div><div className="text-xs text-slate-500">{asset?.code} · {asset?.location}</div><div className="mt-1"><span className={`${badgeCls} ${assetStatusColor(asset?.status)}`}>{asset?.status}</span></div></div>
+      <div className="p-3 rounded-lg bg-slate-50 border border-slate-200"><div className={labelCls}>Reporter</div><div className="text-slate-800 font-medium">{issue.reporterName||'—'}</div><div className="text-xs text-slate-500">{issue.reporterContact||'no contact provided'}</div></div>
+    </div>
+    {isClosed&&<div className="p-3 rounded-lg bg-slate-100 border border-slate-300 text-sm text-slate-700">🔒 This issue is <b>Closed</b> and read-only. {isAdmin&&<button className={btn.secondary+' ml-2 text-xs py-1'} onClick={()=>doStatus('Reopened')}>Reopen</button>}</div>}
+    {canEdit&&!isClosed&&<div className="space-y-3">
+      <h3 className="font-semibold text-slate-800">Maintenance Log</h3>
+      <div className="grid sm:grid-cols-2 gap-3">
+        {isAdmin&&<div className="sm:col-span-2"><label className={labelCls}>Assigned Technician</label><select className={inputCls} value={f.assignedTechnicianId} onChange={e=>setF({...f,assignedTechnicianId:e.target.value})}><option value="">— Unassigned —</option>{technicians.map(t=><option key={t.id} value={t.id}>{t.name} · {t.specialty}</option>)}</select></div>}
+        <div className="sm:col-span-2"><label className={labelCls}>Maintenance Notes (required to resolve)</label><textarea className={inputCls+' min-h-[80px] resize-y'} value={f.maintenanceNotes} onChange={e=>setF({...f,maintenanceNotes:e.target.value})}/></div>
+        <div><label className={labelCls}>Parts Replaced</label><input className={inputCls} value={f.partsReplaced} onChange={e=>setF({...f,partsReplaced:e.target.value})}/></div>
+        <div><label className={labelCls}>Cost (USD)</label><input type="number" min="0" step="0.01" className={inputCls} value={f.cost} onChange={e=>setF({...f,cost:e.target.value})}/></div>
+        <div><label className={labelCls}>Resolution Date</label><input type="date" className={inputCls} value={f.resolutionDate||''} onChange={e=>setF({...f,resolutionDate:e.target.value})}/></div>
+      </div>
+      {error&&<div className="text-sm text-rose-600">{error}</div>}
+      <div className="flex flex-wrap gap-2">
+        <button className={btn.secondary} onClick={save}>💾 Save</button>
+        {issue.status==='Reported'&&isAdmin&&<button className={btn.secondary} onClick={()=>doStatus('Assigned')}>Assign</button>}
+        {['Reported','Assigned'].includes(issue.status)&&<button className={btn.primary} onClick={()=>doStatus('Inspection Started')}>Start Inspection</button>}
+        {issue.status==='Inspection Started'&&<button className={btn.primary} onClick={()=>doStatus('Maintenance In Progress')}>Begin Maintenance</button>}
+        {issue.status==='Maintenance In Progress'&&<button className={btn.secondary} onClick={()=>doStatus('Waiting for Parts')}>Waiting for Parts</button>}
+        {issue.status==='Waiting for Parts'&&<button className={btn.primary} onClick={()=>doStatus('Maintenance In Progress')}>Resume Maintenance</button>}
+        {['Maintenance In Progress','Inspection Started','Waiting for Parts'].includes(issue.status)&&<button className={btn.success} onClick={()=>doStatus('Resolved')}>Mark Resolved</button>}
+        {issue.status==='Resolved'&&isAdmin&&<button className={btn.secondary} onClick={()=>doStatus('Closed')}>Close Issue</button>}
+        {issue.priority==='Critical'&&asset?.status!=='Out of Service'&&isAdmin&&<button className={btn.danger} onClick={()=>{markOOS(asset.id,`Critical issue ${issue.issueNumber}`);showToast('Asset set Out of Service.','success')}}>🚫 Set Asset Out of Service</button>}
+      </div>
+    </div>}
+    {!canEdit&&!isClosed&&isTech&&<div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">Assigned to <b>{tech?.name||'another technician'}</b>. View only.</div>}
+    <div>
+      <h3 className="font-semibold text-slate-800 mb-2">History Timeline</h3>
+      <div className="space-y-2 border-l-2 border-indigo-100 pl-4">
+        {rel.length===0&&<div className="text-sm text-slate-500">No history yet.</div>}
+        {rel.map(h=><div key={h.id} className="relative"><div className="absolute -left-[21px] top-1.5 w-3 h-3 rounded-full bg-indigo-500 border-2 border-white"/><div className="text-sm text-slate-700">{h.action}</div><div className="text-xs text-slate-500">{h.actor} · {fmtDateTime(h.timestamp)}</div></div>)}
+      </div>
+    </div>
+  </div>;
+}
+function Issues(){
+  const {issues,assets,technicians,role,currentTechnicianId,route,setRoute}=useApp();
+  const [search,setSearch]=useState('');const [sf,setSf]=useState('All');const [pf,setPf]=useState('All');const [cf,setCf]=useState('All');
+  const openId=route.startsWith('#/issues/')?route.slice('#/issues/'.length):null;
+  const openIssue=openId?issues.find(i=>i.id===openId):null;
+  const scoped=useMemo(()=>role==='Technician'?issues.filter(i=>i.assignedTechnicianId===currentTechnicianId):issues,[issues,role,currentTechnicianId]);
+  const filtered=useMemo(()=>{const q=search.trim().toLowerCase();return scoped.filter(i=>{if(sf!=='All'&&i.status!==sf) return false;if(pf!=='All'&&i.priority!==pf) return false;if(cf!=='All'&&i.category!==cf) return false;if(q){const a=assets.find(x=>x.id===i.assetId);if(!`${i.title} ${i.description} ${i.issueNumber} ${a?.name||''} ${a?.code||''}`.toLowerCase().includes(q)) return false}return true}).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))},[scoped,search,sf,pf,cf,assets]);
+  return <div className="max-w-7xl mx-auto px-4 py-6 space-y-4">
+    <div><h1 className="text-2xl font-bold text-slate-800">{role==='Technician'?'My Assigned Issues':'Issue Tracker'}</h1><p className="text-slate-500 text-sm">{role==='Technician'?'You can only edit issues assigned to you.':'Manage triage, assignment, and resolution.'}</p></div>
+    <div className={`${card} p-4 grid md:grid-cols-5 gap-3`}>
+      <input className={inputCls+' md:col-span-2'} placeholder="Search title, description, #, asset…" value={search} onChange={e=>setSearch(e.target.value)}/>
+      <select className={inputCls} value={sf} onChange={e=>setSf(e.target.value)}><option>All</option>{ISSUE_STATUSES.map(s=><option key={s}>{s}</option>)}</select>
+      <select className={inputCls} value={pf} onChange={e=>setPf(e.target.value)}><option>All</option>{PRIORITIES.map(p=><option key={p}>{p}</option>)}</select>
+      <select className={inputCls} value={cf} onChange={e=>setCf(e.target.value)}><option>All</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select>
+    </div>
+    {filtered.length===0?<div className={card}><Empty title="No issues found" icon="🎯"/></div>:<div className="grid gap-3">{filtered.map(i=>{const a=assets.find(x=>x.id===i.assetId);const t=technicians.find(x=>x.id===i.assignedTechnicianId);return <button key={i.id} onClick={()=>{const r=`#/issues/${i.id}`;location.hash=r;setRoute(r)}} className={`${card} p-4 text-left hover:border-indigo-300 hover:shadow-md transition`}><div className="flex items-start justify-between gap-3 flex-wrap"><div className="min-w-0 flex-1"><div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-xs text-slate-500">{i.issueNumber}</span><span className={`${badgeCls} ${priorityColor(i.priority)}`}>{i.priority}</span><span className={`${badgeCls} ${issueStatusColor(i.status)}`}>{i.status}</span>{i.aiSuggested&&<span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-indigo-100 text-indigo-800">🤖 AI</span>}</div><div className="font-semibold text-slate-800 mt-1.5 truncate">{i.title}</div><div className="text-xs text-slate-500 mt-0.5 truncate">{a?.name} · {a?.location} · {i.category}</div></div><div className="text-right shrink-0"><div className="text-xs text-slate-500">Assigned to</div><div className="text-sm font-medium text-slate-700">{t?.name||'—'}</div><div className="text-xs text-slate-400 mt-1">{fmtDate(i.createdAt)}</div></div></div></button>})}</div>}
+    <Modal open={!!openIssue} onClose={()=>{location.hash='#/issues';setRoute('#/issues')}} title={openIssue?`Issue ${openIssue.issueNumber}`:''} size="xl">{openIssue&&<IssueDetail issue={openIssue} onClose={()=>{location.hash='#/issues';setRoute('#/issues')}}/>}</Modal>
+  </div>;
+}
+
+/* ============ HISTORY ============ */
+function History(){
+  const {history,assets}=useApp();
+  const [search,setSearch]=useState('');const [af,setAf]=useState('All');const [asf,setAsf]=useState('All');
+  const rows=useMemo(()=>{const q=search.trim().toLowerCase();return [...history].filter(h=>{if(af!=='All'&&h.actor!==af) return false;if(asf!=='All'&&h.assetId!==asf) return false;if(q){const a=assets.find(x=>x.id===h.assetId);if(!`${h.action} ${h.actor} ${a?.name||''} ${a?.code||''}`.toLowerCase().includes(q)) return false}return true}).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp))},[history,search,af,asf,assets]);
+  return <div className="max-w-7xl mx-auto px-4 py-6 space-y-4">
+    <div><h1 className="text-2xl font-bold text-slate-800">Immutable Activity Log</h1><p className="text-slate-500 text-sm">Every state change is recorded here and cannot be deleted.</p></div>
+    <div className={`${card} p-4 grid md:grid-cols-4 gap-3`}>
+      <input className={inputCls+' md:col-span-2'} placeholder="Search actions, actors, assets…" value={search} onChange={e=>setSearch(e.target.value)}/>
+      <select className={inputCls} value={af} onChange={e=>setAf(e.target.value)}><option>All</option><option>Admin</option><option>Technician</option><option>Public</option></select>
+      <select className={inputCls} value={asf} onChange={e=>setAsf(e.target.value)}><option value="All">All Assets</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
+    </div>
+    <div className={`${card} p-5`}><div className="space-y-3 border-l-2 border-indigo-100 pl-4">{rows.length===0&&<div className="text-sm text-slate-500 py-4">No entries.</div>}{rows.map(h=>{const a=assets.find(x=>x.id===h.assetId);const tone=h.actor==='Admin'?'bg-indigo-500':h.actor==='Technician'?'bg-sky-500':'bg-emerald-500';return <div key={h.id} className="relative"><div className={`absolute -left-[21px] top-1.5 w-3 h-3 rounded-full ${tone} border-2 border-white`}/><div className="text-sm text-slate-800">{h.action}</div><div className="text-xs text-slate-500"><span className="font-medium">{a?.name||'Unknown'}</span> · {h.actor} · {fmtDateTime(h.timestamp)}</div></div>})}</div></div>
+  </div>;
+}
+
+/* ============ APP ============ */
+function App(){
+  const {route,toast,role,setRoute}=useApp();
+  useEffect(()=>{if(!route||route==='#/'||route==='#'){location.hash='#/dashboard';setRoute('#/dashboard')}},[route,setRoute]);
+  const isPub=route.startsWith('#/public/');
+  const code=isPub?decodeURIComponent(route.slice('#/public/'.length)):null;
+  let c;
+  if(isPub) c=<PublicPage code={code}/>;
+  else if(route.startsWith('#/assets')) c=<Assets/>;
+  else if(route.startsWith('#/issues')) c=<Issues/>;
+  else if(route.startsWith('#/history')) c=<History/>;
+  else c=<Dashboard/>;
+  return <div className="min-h-screen">
+    {!isPub&&<TopBar/>}
+    {isPub&&role!=='Public User'&&<div className="bg-emerald-600 text-white text-xs px-4 py-1.5 text-center">👁️ Previewing the Public Asset Page as it appears to anyone who scans this QR code. <a href="#/dashboard" className="underline ml-2 font-semibold">Back to Admin</a></div>}
+    {c}
+    <Toast toast={toast}/>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<AppProvider><App/></AppProvider>);
+</script>
+</body>
+</html>
